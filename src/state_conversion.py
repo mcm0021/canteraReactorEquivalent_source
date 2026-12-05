@@ -1,4 +1,5 @@
 import numpy as np
+import torch
 
 
 def atom_counts(amounts, gas, surface):
@@ -45,6 +46,24 @@ def state_to_amounts(
     return np.concatenate([gas_amounts, surface_amounts])
 
 
+def state_to_amounts_torch_batch(
+    mass_fractions,
+    gas_density,
+    gas_volume,
+    molecular_weights,
+    coverages,
+    catalytic_area,
+    site_density,
+    site_sizes,
+):
+    """Return species amounts in kmol: gas first, then surface."""
+    gas_amounts = (gas_density * gas_volume[..., None] *
+                   mass_fractions) / molecular_weights
+    surface_amounts = (catalytic_area[..., None] * site_density *
+                       coverages) / site_sizes
+    return torch.cat([gas_amounts, surface_amounts], dim=-1)
+
+
 # Convert amounts to the state of interest
 def amounts_to_state(
     amounts,
@@ -73,6 +92,36 @@ def amounts_to_state(
     gas_density = total_gas_mass / gas_volume
 
     coverages = (surface_amounts * site_sizes /
-                 (catalytic_area * site_density))
+                 (catalytic_area[..., None] * site_density))
+
+    return mass_fractions, coverages, gas_density
+
+
+def amounts_to_state_torch_batch(
+    amounts,
+    gas_volume,
+    molecular_weights,
+    catalytic_area,
+    site_density,
+    site_sizes,
+):
+    """Convert species amounts in kmol into Y, coverages and gas density."""
+    n_gas_species = molecular_weights.shape[-1]
+    gas_amounts = amounts[..., :n_gas_species]
+    surface_amounts = amounts[..., n_gas_species:]
+
+    gas_masses = gas_amounts * molecular_weights
+    total_gas_mass = gas_masses.sum(dim=-1, keepdim=True)
+
+    if (total_gas_mass <= 0).any():
+        return [
+            None, None, None
+        ]  # Return None for all outputs if any total gas mass is non-positive
+
+    mass_fractions = gas_masses / total_gas_mass
+    gas_density = total_gas_mass / gas_volume
+
+    coverages = (surface_amounts * site_sizes /
+                 (catalytic_area[..., None] * site_density))
 
     return mass_fractions, coverages, gas_density

@@ -34,8 +34,10 @@ train_data_actual = BasicDataset(
 
 train_scalers = train_data.get_output_scalers()
 mean, std = train_data.get_output_mean_std()
+pca = train_data.get_pca()
 print("Output mean:", mean)
 print("Output std:", std)
+print("PCA", pca.explained_variance_ratio_)
 
 validation_data = StoichiometryDataset(
     VALIDATION_INPUT_DATA_PATH,
@@ -45,7 +47,9 @@ validation_data = StoichiometryDataset(
     transform_output=preprocess_stoichiometry_output,
     output_scalers=train_scalers,
     mean=mean,
-    std=std)
+    std=std,
+    pca=pca,
+)
 
 val_data_actual = BasicDataset(
     str(VALIDATION_INPUT_DATA_PATH),

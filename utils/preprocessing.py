@@ -1,4 +1,5 @@
 import numpy as np
+from sklearn.decomposition import PCA
 import torch
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
@@ -100,10 +101,23 @@ def function_transform_outputs(stoich_coordinates: np.ndarray, alpha):
     return arcsinh_transform.transform(stoich_coordinates)
 
 
-def reverse_scaling_torch_batch(data, std, mean, c=10e-14):
+def reverse_scaling_torch_batch(data, std, mean, pca: PCA, c=10e-14):
     """Reverses the z-score scaling on CPU using pre-allocated mean and std."""
-    data = data * torch.tensor(std) + torch.tensor(mean)
+    device, dtype = data.device, data.dtype
+    data = pca.inverse_transform(data.detach().cpu().numpy())
+    data = torch.as_tensor(data, device=device, dtype=dtype)
+    std = torch.as_tensor(std, device=device, dtype=dtype)
+    mean = torch.as_tensor(mean, device=device, dtype=dtype)
+    data = data * std + mean
     data[:, :-1] = c * torch.sinh(
         data[:, :-1]
     )  # Reverse the arcsinh transformation for stoichiometric coordinates
     return data
+
+
+## PCA Transformation
+def pca_transform(data, n_components=5):
+    pca = PCA(n_components=n_components)
+    transformed_data = pca.fit_transform(data)
+
+    return transformed_data, pca

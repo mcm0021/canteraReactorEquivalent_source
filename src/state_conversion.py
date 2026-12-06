@@ -92,7 +92,7 @@ def amounts_to_state(
     gas_density = total_gas_mass / gas_volume
 
     coverages = (surface_amounts * site_sizes /
-                 (catalytic_area[..., None] * site_density))
+                 (catalytic_area * site_density))
 
     return mass_fractions, coverages, gas_density
 

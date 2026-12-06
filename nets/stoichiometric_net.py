@@ -1,6 +1,5 @@
 import torch
 from torch import nn
-import numpy as np
 
 from src.reactor import get_reactor_constants, initialize_reactor, initialize_variables
 from src.stoichiometry import build_stoichiometric_matrix, compute_stoichiometric_basis, coordinates_to_amounts, coordinates_to_amounts_batch
@@ -145,13 +144,16 @@ class StoichiometricNet(nn.Module):
                 reverse_scaling_fn,
             )
 
-    def predict_real_from_batch(self, batch_x, reverse_scaling_fn, std, mean):
+    def predict_real_from_batch(self, batch_x, reverse_scaling_fn, std, mean, pca):
         predictions = self.predict(batch_x)
-        predictions_real = reverse_scaling_fn(predictions, std, mean)
+        predictions_real = reverse_scaling_fn(predictions, std, mean, pca)
 
-        z_pred, delta_T = torch.tensor(
+        z_pred = torch.as_tensor(
             predictions_real[:, :-1],
-            dtype=torch.float32), predictions_real[:, -1]
+            dtype=torch.float32,
+            device=batch_x.device,
+        )
+        delta_T = predictions_real[:, -1]
 
         T0 = batch_x[:, 0]
         T_pred = T0 + delta_T
@@ -170,5 +172,6 @@ class StoichiometricNet(nn.Module):
             self.sizes,
         )
         n1_batch = coordinates_to_amounts_batch(n0, z_pred, self.Q)
+        # n0 and n1_batch are in kmol and they should be the same since amounts are conserved 
         return amounts_to_state_torch_batch(n1_batch, Vgas, self.W, A,
                                             self.Gamma, self.sizes), T_pred

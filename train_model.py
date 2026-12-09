@@ -6,7 +6,6 @@ from torch.utils.data import DataLoader
 from torch.optim import Adam
 
 from datasets.dataset_basic import BasicDataset
-from nets.reactor_net import loss_function
 from nets.stoichiometric_net import StoichiometricNet
 from datasets.dataset_sotichiometry import StoichiometryDataset
 from utils.preprocessing import preprocess_stoichiometry, preprocess_stoichiometry_output, reverse_scaling_torch_batch
@@ -98,19 +97,17 @@ for epoch in range(epochs):
         optimizer.zero_grad()
         coordinates = model(inputs)
         (mass_fractions, coverages,
-         _), t = model.predict_real_from_batch(inputs,
+         _), t = model.predict_real_from_batch(actual_inputs, coordinates,
                                                reverse_scaling_torch_batch,
                                                std, mean)
-        if any(x is None for x in [mass_fractions, coverages, t]):
-            physical_loss = torch.tensor(
-                0.0, device=device)  # Assign zero loss if any output is None
-        else:
-            physical_loss = physical_loss_fn(
-                (t, mass_fractions, coverages),
-                (actual_targets[:, 1], actual_targets[:, 2:6],
-                 actual_targets[:, 6:11]))
+        t_targets = actual_targets[:, 0]
+        mass_fractions_targets = actual_targets[:, 2:6]
+        coverages_targets = actual_targets[:, 6:]
+        physical_loss = physical_loss_fn(
+            (t, mass_fractions, coverages),
+            (t_targets, mass_fractions_targets, coverages_targets))
 
-        loss = loss_fn(coordinates, targets) + alpha * physical_loss
+        loss = physical_loss
         loss.backward()
         optimizer.step()
 
@@ -135,7 +132,8 @@ for epoch in range(epochs):
                 coordinates = model(inputs)
                 (mass_fractions, coverages,
                  _), t = model.predict_real_from_batch(
-                     inputs, reverse_scaling_torch_batch, std, mean)
+                     actual_inputs, coordinates, reverse_scaling_torch_batch,
+                     std, mean)
                 if any(x is None for x in [mass_fractions, coverages, t]):
                     print(
                         "Warning: Invalid physical state encountered during validation."
@@ -143,9 +141,9 @@ for epoch in range(epochs):
                     continue  # Skip this batch if any of the outputs are None
                 physical_loss = physical_loss_fn(
                     (t, mass_fractions, coverages),
-                    (actual_targets[:, 1], actual_targets[:, 2:6],
+                    (actual_targets[:, 0], actual_targets[:, 2:6],
                      actual_targets[:, 6:11]))
-                loss_v = loss_fn(coordinates, targets) + alpha * physical_loss
+                loss_v = physical_loss
 
                 batch_size = inputs.size(0)
                 validation_loss += loss_v.item() * batch_size

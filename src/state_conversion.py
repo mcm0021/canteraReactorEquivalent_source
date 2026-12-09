@@ -92,7 +92,7 @@ def amounts_to_state(
     gas_density = total_gas_mass / gas_volume
 
     coverages = (surface_amounts * site_sizes /
-                 (catalytic_area[..., None] * site_density))
+                 (catalytic_area * site_density))
 
     return mass_fractions, coverages, gas_density
 
@@ -111,12 +111,15 @@ def amounts_to_state_torch_batch(
     surface_amounts = amounts[..., n_gas_species:]
 
     gas_masses = gas_amounts * molecular_weights
-    total_gas_mass = gas_masses.sum(dim=-1, keepdim=True)
+    total_gas_mass = gas_masses.sum(dim=-1, keepdim=True) 
 
-    if (total_gas_mass <= 0).any():
-        return [
-            None, None, None
-        ]  # Return None for all outputs if any total gas mass is non-positive
+    if (total_gas_mass <= 0).any(): 
+        # TODO: Only get the indices of the invalid samples and set them to big error 
+        coverages = (surface_amounts * site_sizes /
+                     (catalytic_area[..., None] * site_density))
+        mass_fractions = torch.zeros_like(gas_masses)
+        gas_density = torch.zeros_like(total_gas_mass)
+        return mass_fractions, coverages, gas_density
 
     mass_fractions = gas_masses / total_gas_mass
     gas_density = total_gas_mass / gas_volume

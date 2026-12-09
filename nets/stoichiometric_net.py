@@ -145,17 +145,10 @@ class StoichiometricNet(nn.Module):
                 reverse_scaling_fn,
             )
 
-    def predict_real_from_batch(self, batch_x, reverse_scaling_fn, std, mean):
-        predictions = self.predict(batch_x)
-        predictions_real = reverse_scaling_fn(predictions, std, mean)
-
-        z_pred, delta_T = torch.tensor(
-            predictions_real[:, :-1],
-            dtype=torch.float32), predictions_real[:, -1]
+    def predict_real_from_batch(self, batch_x, coordinates, reverse_scaling_fn, std, mean):
+        predictions_real = reverse_scaling_fn(coordinates, std, mean)
 
         T0 = batch_x[:, 0]
-        T_pred = T0 + delta_T
-
         Vgas = batch_x[:, 2] * self.cell_volume
         A = batch_x[:, 4] * self.cell_volume
 
@@ -169,6 +162,6 @@ class StoichiometricNet(nn.Module):
             self.Gamma,
             self.sizes,
         )
-        n1_batch = coordinates_to_amounts_batch(n0, z_pred, self.Q)
+        n1_batch = coordinates_to_amounts_batch(n0, predictions_real[:, :-1], self.Q)
         return amounts_to_state_torch_batch(n1_batch, Vgas, self.W, A,
-                                            self.Gamma, self.sizes), T_pred
+                                            self.Gamma, self.sizes), predictions_real[:, -1] + T0

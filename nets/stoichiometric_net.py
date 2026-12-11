@@ -1,9 +1,10 @@
 import torch
 from torch import nn
+import numpy as np
 
 from src.reactor import get_reactor_constants, initialize_reactor, initialize_variables
-from src.stoichiometry import build_stoichiometric_matrix, compute_stoichiometric_basis, coordinates_to_amounts
-from src.state_conversion import amounts_to_state, state_to_amounts
+from src.stoichiometry import build_stoichiometric_matrix, compute_stoichiometric_basis, coordinates_to_amounts, coordinates_to_amounts_batch
+from src.state_conversion import amounts_to_state, amounts_to_state_torch_batch, state_to_amounts, state_to_amounts_torch_batch
 
 
 def coordinates_to_real_state(n0, z_pred, Q, Vgas, W, A, Gamma, sizes):
@@ -47,6 +48,36 @@ class StoichiometricNet(nn.Module):
         h = self.input_layer(x)
         h = h + self.hidden_block(h)
         return self.output_layer(h)
+
+    def initialize_prediction_variables(self,
+                                        mechanism_path,
+                                        device=torch.device("cpu"),
+                                        dtype=torch.float32,
+                                        cell_volume=1.1e-6,
+                                        gas_phase_density=4.834847369981493):
+        gas, solid, surface = initialize_variables(mechanism_path)
+        num_gas_species = len(gas.species_names)
+
+        self.device = device
+
+        S, _ = build_stoichiometric_matrix(gas, surface)
+        self.S = torch.tensor(S, dtype=dtype, device=self.device)
+        Q, _, _ = compute_stoichiometric_basis(S)
+        self.Q = torch.tensor(Q, dtype=dtype, device=self.device)
+        self.num_gas_species = num_gas_species
+        self.W = torch.tensor(gas.molecular_weights,
+                              dtype=dtype,
+                              device=self.device)
+        self.Gamma = torch.tensor(surface.site_density,
+                                  dtype=dtype,
+                                  device=self.device)
+        self.sizes = torch.tensor(
+            [species.size for species in surface.species()],
+            dtype=dtype,
+            device=self.device,
+        )
+        self.cell_volume = cell_volume
+        self.gas_phase_density = gas_phase_density
 
     def predict(self, x):
         self.eval()
@@ -113,3 +144,24 @@ class StoichiometricNet(nn.Module):
                 T_in,
                 reverse_scaling_fn,
             )
+
+    def predict_real_from_batch(self, batch_x, coordinates, reverse_scaling_fn, std, mean):
+        predictions_real = reverse_scaling_fn(coordinates, std, mean)
+
+        T0 = batch_x[:, 0]
+        Vgas = batch_x[:, 2] * self.cell_volume
+        A = batch_x[:, 4] * self.cell_volume
+
+        n0 = state_to_amounts_torch_batch(
+            batch_x[:, 5:5 + self.num_gas_species],
+            self.gas_phase_density,
+            Vgas,
+            self.W,
+            batch_x[:, 5 + self.num_gas_species:],
+            A,
+            self.Gamma,
+            self.sizes,
+        )
+        n1_batch = coordinates_to_amounts_batch(n0, predictions_real[:, :-1], self.Q)
+        return amounts_to_state_torch_batch(n1_batch, Vgas, self.W, A,
+                                            self.Gamma, self.sizes), predictions_real[:, -1] + T0

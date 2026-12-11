@@ -24,7 +24,7 @@ class BasicDataset(Dataset):
         self.output_data = output_data
 
     def __len__(self):
-        return len(self.input_data), len(self.output_data)
+        return len(self.input_data)
 
     def __getitem__(self, idx):
         input = self.input_data[idx]

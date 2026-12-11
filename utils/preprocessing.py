@@ -98,3 +98,12 @@ def function_transform_outputs(stoich_coordinates: np.ndarray, alpha):
     )
 
     return arcsinh_transform.transform(stoich_coordinates)
+
+
+def reverse_scaling_torch_batch(data, std, mean, c=10e-14):
+    """Reverses the z-score scaling on CPU using pre-allocated mean and std."""
+    rescaled_data = data * std + mean
+    retransformed_data = c * torch.sinh(
+        rescaled_data[:, :-1]
+    )  # Reverse the arcsinh transformation for stoichiometric coordinates
+    return torch.cat((retransformed_data, rescaled_data[:, -1:]), dim=-1)

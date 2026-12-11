@@ -7,7 +7,8 @@ from datasets.dataset_basic_numpy import BasicNpDataset
 from nets.reactor_net import Net, loss_function, preprocess_reactor_data
 from nets.stoichiometric_net import StoichiometricNet
 from datasets.dataset_sotichiometry import StoichiometryDataset
-from utils.preprocessing import preprocess_stoichiometry, preprocess_stoichiometry_output
+from utils.preprocessing import preprocess_stoichiometry, preprocess_stoichiometry_output, reverse_scaling_torch_batch
+from utils.training import physical_loss_fn
 
 TRAIN_INPUT_DATA_PATH = "data/1000_samples/input_train.npy"
 TRAIN_OUTPUT_DATA_PATH = "data/1000_samples/output_train.npy"

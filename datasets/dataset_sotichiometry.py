@@ -15,10 +15,12 @@ class StoichiometryDataset(Dataset):
                  transform_output=None,
                  output_scalers=None,
                  mean=None,
-                 std=None):
+                 std=None,
+                 device="cpu"):
         self.Train = Train
         self.transform_input = transform_input
         self.transform_output = transform_output
+        self.device = device
 
         with open(input_data_path, 'rb') as f:
             self.input_data = np.load(f)
@@ -45,15 +47,15 @@ class StoichiometryDataset(Dataset):
         return len(self.input_data)
 
     def __getitem__(self, idx):
-        input = torch.tensor(self.input_data[idx], dtype=torch.float32)
-        target = torch.tensor(self.output_data[idx], dtype=torch.float32)
+        input = torch.tensor(self.input_data[idx], dtype=torch.float32, device=self.device)
+        target = torch.tensor(self.output_data[idx], dtype=torch.float32, device=self.device)
 
         if self.transform_input:
             input = self.transform_input(input)
 
         if not self.Train:
-            target = (target - torch.as_tensor(self.mean, dtype=torch.float32)
-                      ) / torch.as_tensor(self.std, dtype=torch.float32)
+            target = (target - torch.as_tensor(self.mean, dtype=torch.float32, device=self.device)
+                      ) / torch.as_tensor(self.std, dtype=torch.float32, device=self.device)
 
         return input, target
 

@@ -1,6 +1,8 @@
+import math
 import torch
 import torch.nn as nn
 import numpy as np
+from torch.nn import functional as F
 
 from sklearn.preprocessing import FunctionTransformer
 
@@ -51,13 +53,16 @@ def preprocess_data(input_data,
 def min_max_scaling(data, min_bounds, max_bounds):
     if torch.is_tensor(data):
         data = data.to(dtype=torch.float64)
-        min_bounds = torch.as_tensor(
-            min_bounds, dtype=data.dtype, device=data.device)
-        max_bounds = torch.as_tensor(
-            max_bounds, dtype=data.dtype, device=data.device)
+        min_bounds = torch.as_tensor(min_bounds,
+                                     dtype=data.dtype,
+                                     device=data.device)
+        max_bounds = torch.as_tensor(max_bounds,
+                                     dtype=data.dtype,
+                                     device=data.device)
 
         if min_bounds.shape != max_bounds.shape:
-            raise ValueError("min_bounds and max_bounds must have the same shape")
+            raise ValueError(
+                "min_bounds and max_bounds must have the same shape")
         if data.shape[-1] != min_bounds.numel():
             raise ValueError(
                 "The number of data features must match the number of bounds")
@@ -67,7 +72,8 @@ def min_max_scaling(data, min_bounds, max_bounds):
 
         bounds_range = max_bounds - min_bounds
         if torch.any(bounds_range <= 0):
-            raise ValueError("Each max bound must be greater than its min bound")
+            raise ValueError(
+                "Each max bound must be greater than its min bound")
 
         scaled_data = (data - min_bounds) / bounds_range
         if not torch.isfinite(scaled_data).all():
@@ -110,80 +116,121 @@ def denormalize_data_Min_Max(data, min_bounds, max_bounds):
     return data * (max_bounds - min_bounds) + min_bounds
 
 
-def loss_function(predictions, targets):
-    """
-    Custom loss function that combines MSE for temperature and pressure
-    with loss for mass fractions and surface coverages.
+def preprocess_reactor_data(input_train, input_val, cov_train, cov_val,
+                            mass_fractions_train, mass_fractions_val, dT_train,
+                            dT_val):
 
-    Parameters:
-    - predictions: Tuple containing (tp_predictions, species_predictions, coverages_predictions)
-    - targets: Tuple containing (tp_targets, species_targets, coverages_targets)
+    input_train_feats = build_features(input_train, n_gas=4)
+    input_val_feats = build_features(input_val, n_gas=4)
 
-    Returns:
-    - Combined loss value.
-    """
+    mu, sd = input_train_feats.mean(0), input_train_feats.std(0)
+    sd[sd < 1e-8] = 1.0
+    input_train_feats = (input_train_feats - mu) / sd
+    input_val_feats = (input_val_feats - mu) / sd
+
+    mass_fractions_train = prepare_simplex(mass_fractions_train.reshape(-1, 4),
+                                           floor=1e-20)
+    coverages_train = prepare_simplex(cov_train, floor=1e-16)
+    mass_fractions_val = prepare_simplex(mass_fractions_val.reshape(-1, 4),
+                                         floor=1e-20)
+    coverages_val = prepare_simplex(cov_val, floor=1e-16)
+
+    dT_train = dT_train.reshape(-1)
+    dT_val = dT_val.reshape(-1)
+
+    z_train = np.arcsinh(dT_train)
+    z_val = np.arcsinh(dT_val)
+
+    mu_t, sd_t = z_train.mean(), max(z_train.std(), 1e-8)
+    z_train = (z_train - mu_t) / sd_t
+    z_val = (z_val - mu_t) / sd_t
+
+    return (input_train_feats, input_val_feats, mass_fractions_train,
+            mass_fractions_val, coverages_train, coverages_val, z_train, z_val,
+            mu, sd, mu_t, sd_t)
+
+
+def build_features(inputs, n_gas):
+    T, P, por, t, A = (inputs[:, i] for i in range(5))
+    mass_fractions = inputs[:, 5:5 + n_gas]
+    coverages = inputs[:, 5 + n_gas:]
+    return np.concatenate([
+        np.stack([1000.0 / T,
+                  np.log10(P), por,
+                  np.log10(t),
+                  np.log10(A)],
+                 axis=1),
+        np.log10(np.clip(mass_fractions, 1e-20, None)),
+        np.log10(np.clip(coverages, 1e-16, None)),
+        coverages,
+    ],
+                          axis=1)
+
+
+def prepare_simplex(a, floor):
+    a = np.clip(a, floor, None)
+    return a / a.sum(axis=1, keepdims=True)
+
+
+def loss_function(predictions,
+                  targets,
+                  w_t=1.0,
+                  w_species=1.0,
+                  w_coverages=1.0):
     tp_predictions, species_predictions, coverages_predictions = predictions
     tp_targets, species_targets, coverages_targets = targets
 
-    # Mean Squared Error for temperature and pressure
-    mse_loss = nn.MSELoss()(tp_predictions, tp_targets)
+    loss_tp = F.smooth_l1_loss(tp_predictions, tp_targets, beta=1.0)
+    loss_species = single_loss(species_predictions,
+                               species_targets,
+                               floor=1e-20)
+    loss_coverages = single_loss(coverages_predictions,
+                                 coverages_targets,
+                                 floor=1e-16)
 
-    # Mean Squared Error Loss for mass fractions and surface coverages
-    ce_loss_species = nn.MSELoss()(species_predictions, species_targets)
-    ce_loss_coverages = nn.MSELoss()(coverages_predictions, coverages_targets)
-
-    total_loss = mse_loss + ce_loss_species + ce_loss_coverages
-    return total_loss
+    total_loss = (w_t * loss_tp + w_species * loss_species +
+                  w_coverages * loss_coverages)
+    return total_loss  #, (loss_tp, loss_species, loss_coverages)
 
 
-def mape(predictions, targets):
-    """
-    Calculate the Mean Absolute Percentage Error (MAPE) for the predictions.
-    Parameters:
-    - predictions: Tuple containing (tp_predictions, species_predictions, coverages_predictions)
-    - targets: Tuple containing (tp_targets, species_targets, coverages_targets)
-    Returns:
-    - Tuple containing MAPE for temperature and pressure, mass fractions, and surface coverages.
-    """
-    tp_predictions, species_predictions, coverages_predictions = predictions
-    tp_targets, species_targets, coverages_targets = targets
-
-    return (
-        np.abs((tp_predictions - tp_targets) / tp_targets).mean() * 100,
-        np.abs(
-            (species_predictions - species_targets) / species_targets).mean() *
-        100,
-        np.abs((coverages_predictions - coverages_targets) /
-               coverages_targets).mean() * 100,
-    )
+def single_loss(log_predictions, targets, floor, w_log=1.0, w_lin=10.0):
+    loss_log = F.smooth_l1_loss(log_predictions.clamp_min(math.log(floor)),
+                                torch.log(targets),
+                                beta=0.5)
+    loss_lin = F.smooth_l1_loss(log_predictions.exp(), targets, beta=0.01)
+    return w_log * loss_log + w_lin * loss_lin
 
 
 class Net(nn.Module):
 
-    def __init__(self, scalar_input_size, species_size, coverages_size,
-                 hidden_size, scalar_output_size):
+    def __init__(self,
+                 scalar_input_size,
+                 species_size,
+                 coverages_size,
+                 scalar_output_size,
+                 hidden_size=256,
+                 depth=4):
         super(Net, self).__init__()
 
-        self.shared_layers = nn.Sequential(
-            nn.Flatten(),
-            nn.Linear(scalar_input_size + species_size + coverages_size,
-                      hidden_size), nn.ReLU(),
-            nn.Linear(hidden_size, hidden_size), nn.ReLU(),
-            nn.Linear(hidden_size, hidden_size), nn.ReLU())
+        layers, d = [], scalar_input_size + species_size + coverages_size
+        for _ in range(depth):
+            layers += [nn.Linear(d, hidden_size), nn.SiLU()]
+            d = hidden_size
 
+        self.shared_layers = nn.Sequential(*layers)
         self.tp_head = nn.Linear(hidden_size, scalar_output_size)
-        self.species_head = nn.Sequential(nn.Linear(hidden_size, species_size),
-                                          nn.Softmax(dim=1))
+        self.species_head = nn.Sequential(nn.Linear(hidden_size, species_size))
         self.coverages_head = nn.Sequential(
-            nn.Linear(hidden_size, coverages_size), nn.Softmax(dim=1))
+            nn.Linear(hidden_size, coverages_size))
 
     def forward(self, x):
         shared_output = self.shared_layers(x)
-        tp_output = self.tp_head(shared_output)
-        species_output = self.species_head(shared_output)
-        coverages_output = self.coverages_head(shared_output)
+        tp_output = self.tp_head(shared_output).squeeze(-1)
+        log_species = F.log_softmax(self.species_head(shared_output), dim=-1)
+        log_coverages = F.log_softmax(self.coverages_head(shared_output),
+                                      dim=-1)
 
-        return tp_output, species_output, coverages_output
+        return tp_output, log_species, log_coverages
 
     def predict(self, x):
         self.eval()

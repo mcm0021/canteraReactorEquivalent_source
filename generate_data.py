@@ -41,3 +41,24 @@ np.save(f"{PATH_PREFIX}output_train.npy", output_train)
 np.save(f"{PATH_PREFIX}output_val.npy", output_val)
 np.save(f"{PATH_PREFIX}actual_output_train.npy", actual_output_train)
 np.save(f"{PATH_PREFIX}actual_output_val.npy", actual_output_val)
+
+cov1 = actual_output_data[:, 6:11]
+Y = actual_output_data[:, 2:6]
+dT = output_data[:, -1].reshape(-1, 1)
+
+cov_train = cov1[train_idx]
+mass_fractions_train = Y[train_idx]
+dT_train = dT[train_idx]
+cov_val = cov1[val_idx]
+mass_fractions_val = Y[val_idx]
+dT_val = dT[val_idx]
+
+np.savez("data/reactor_data",
+         input_train=input_train,
+         input_val=input_val,
+         cov_train=cov_train,
+         cov_val=cov_val,
+         mass_fractions_train=mass_fractions_train,
+         mass_fractions_val=mass_fractions_val,
+         dT_train=dT_train,
+         dT_val=dT_val)
